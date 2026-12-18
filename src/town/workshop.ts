@@ -7,7 +7,7 @@
 import { CircleGeometry, Group, Mesh, MeshLambertMaterial, type Vector3 } from 'three';
 import { SEASONS, type SeasonId } from '../rules/basics';
 import { BUILDINGS, BUILDING_IDS, newVillage, type Building, type Village } from '../rules/village';
-import { LOOKS } from './buildings';
+import { LOOKS, PROP_KINDS, type PropKind } from './buildings';
 import { layout, type Place } from './layout';
 import { modelOf } from './models';
 import { stand, type Town } from './town';
@@ -66,17 +66,21 @@ export function openWorkshop(town: Town, asked: URLSearchParams): void {
 
   const redraw = (): void => { town.open(show(), 'human'); };
   const ui = (): void => {
-    const what = !held ? 'Tap a building, a house or a tree, then drag it.' : held.kind === 'tree' ? 'A tree' : `${held.name}: ${round(held.place.x)}, ${round(held.place.z)}, turned ${held.place.turn}°, size ${held.place.size}`;
+    const what = !held ? 'Tap a building, a house, a lamp or a tree, then drag it.' : held.kind === 'tree' ? 'A tree' : `${held.name}: ${round(held.place.x)}, ${round(held.place.z)}, turned ${held.place.turn}°, size ${held.place.size}`;
     bench.innerHTML = `<h2>Arrange the village</h2><p>${what}</p>
-      <div>${held ? `${held.kind === 'place' ? '<button type="button" data-turn="-15">Turn left</button><button type="button" data-turn="15">Turn right</button>' : ''}<button type="button" data-grow="0.9">Smaller</button><button type="button" data-grow="1.111">Bigger</button>${held.kind === 'tree' ? '<button type="button" data-cut="1">Remove</button>' : ''}` : ''}<button type="button" data-plant="1">Add a tree</button></div>
+      <div>${held ? `${held.kind === 'place' ? '<button type="button" data-turn="-15">Turn left</button><button type="button" data-turn="15">Turn right</button>' : ''}<button type="button" data-grow="0.9">Smaller</button><button type="button" data-grow="1.111">Bigger</button>${held.kind === 'tree' || layout.props.includes(held.place as never) ? '<button type="button" data-cut="1">Remove</button>' : ''}` : ''}<button type="button" data-plant="1">Add a tree</button></div>
+      <div><span>Add</span><select data-add="1"><option value="">a lamp, bench…</option>${PROP_KINDS.map((k) => `<option value="${k}">${cap(k)}</option>`).join('')}</select></div>
+      <div><span>Time</span>${(['Day', 'Dusk', 'Night', 'Rain'] as const).map((t) => `<button type="button" data-time="${t}">${t}</button>`).join('')}</div>
       <div><span>Level</span>${[1, 2, 3, 4, 5].map((n) => pick('level', n, n === level)).join('')}</div><div>${SEASONS.map((s) => pick('season', s, s === season)).join('')}</div>
       <div><button type="button" class="solid" data-save="1">Save</button><button type="button" data-copy="1">Copy as text</button><span>${said}</span></div>`;
   };
-  const text = (): string => `${JSON.stringify(layout, (_, v: unknown) => (typeof v === 'number' ? round(v) : v), 2).replace(/\[\s+(-?[\d.]+),\s+(-?[\d.]+)(?:,\s+(-?[\d.]+))?\s+\]/g, (_, a: string, b: string, c?: string) => `[${[a, b, c].filter(Boolean).join(', ')}]`).replace(/\{\s+"x": (\S+),\s+"z": (\S+),\s+"turn": (\S+),\s+"size": (\S+)\s+\}/g, '{ "x": $1, "z": $2, "turn": $3, "size": $4 }')}\n`;
+  const text = (): string => `${JSON.stringify(layout, (_, v: unknown) => (typeof v === 'number' ? round(v) : v), 2).replace(/\[\s+(-?[\d.]+),\s+(-?[\d.]+)(?:,\s+(-?[\d.]+))?\s+\]/g, (_, a: string, b: string, c?: string) => `[${[a, b, c].filter(Boolean).join(', ')}]`).replace(/\{\s+"kind": (\S+),\s+"x": (\S+),\s+"z": (\S+),\s+"turn": (\S+),\s+"size": (\S+)\s+\}/g, '{ "kind": $1, "x": $2, "z": $3, "turn": $4, "size": $5 }').replace(/\{\s+"x": (\S+),\s+"z": (\S+),\s+"turn": (\S+),\s+"size": (\S+)\s+\}/g, '{ "x": $1, "z": $2, "turn": $3, "size": $4 }')}\n`;
   let off = { x: 0, z: 0 }, moved = false;
   const at = (p: Vector3): Held => {
     const houses = layout.homes.findIndex((h) => Math.hypot(h.x - p.x, h.z - p.z) < 1.7 * h.size);
     if (houses >= 0) return { kind: 'place', place: layout.homes[houses]!, name: `House ${houses + 1}` };
+    const thing = layout.props.findIndex((h) => Math.hypot(h.x - p.x, h.z - p.z) < (h.kind === 'pond' ? 2.3 : 1) * h.size);
+    if (thing >= 0) return { kind: 'place', place: layout.props[thing]!, name: cap(layout.props[thing]!.kind) };
     const tree = layout.trees.findIndex(([x, z, s]) => Math.hypot(x - p.x, z - p.z) < 1.1 * s);
     return tree >= 0 ? { kind: 'tree', index: tree } : null;
   };
@@ -110,15 +114,32 @@ export function openWorkshop(town: Town, asked: URLSearchParams): void {
     if (!d) return;
     said = '';
     if (d.level) { level = Number(d.level); redraw(); }
+    if (d.time) {
+      // Day 0.3, dusk 0.66 and night 0.8 of the 12 minute day; rain falls in the first minute of every five.
+      const now = Date.now() / 1000, want = { Day: 216, Dusk: 476, Night: 576, Rain: 320 }[d.time as 'Day']!;
+      town.timeShift = want - (now % 3600) + (d.time === 'Rain' && season !== 'spring' && season !== 'autumn' ? 0 : 0);
+      if (d.time === 'Rain' && season !== 'spring' && season !== 'autumn') { season = 'spring'; redraw(); }
+    }
     if (d.season) { season = d.season as SeasonId; redraw(); }
     if (held?.kind === 'place' && d.turn) { held.place.turn = (held.place.turn + Number(d.turn)) % 360; town.settle(); }
     if (held && d.grow) { if (held.kind === 'place') { held.place.size = round(held.place.size * Number(d.grow)); town.settle(); } else { layout.trees[held.index]![2] = round(layout.trees[held.index]![2] * Number(d.grow)); town.rebuildLand(); } }
     if (held?.kind === 'tree' && d.cut) { layout.trees.splice(held.index, 1); held = null; town.rebuildLand(); }
+    if (held?.kind === 'place' && d.cut) { const i = layout.props.indexOf(held.place as never); if (i >= 0) { layout.props.splice(i, 1); held = null; town.replaceProps(); } }
     if (d.plant) { layout.trees.push([0, 8, 1]); held = { kind: 'tree', index: layout.trees.length - 1 }; town.rebuildLand(); }
     if (d.copy) void navigator.clipboard.writeText(text()).then(() => { said = 'Copied. Paste it into src/town/layout.json.'; ui(); });
     if (d.save) void fetch('/__layout', { method: 'POST', body: text() }).then((r) => { said = r.ok ? 'Saved to src/town/layout.json.' : 'Could not save. Use Copy as text.'; ui(); }, () => { said = 'Could not save. Use Copy as text.'; ui(); });
     ui();
   };
+  bench.onchange = (e) => {
+    const pick = e.target as HTMLSelectElement;
+    if (!pick.dataset.add || !pick.value) return;
+    const at = town.groundAt(innerWidth / 2, innerHeight / 2) ?? { x: 0, z: 6 };
+    layout.props.push({ kind: pick.value as PropKind, x: Math.round(at.x * 5) / 5, z: Math.round(at.z * 5) / 5, turn: 0, size: 1 });
+    held = { kind: 'place', place: layout.props.at(-1)!, name: cap(pick.value) };
+    town.replaceProps();
+    ui();
+  };
   redraw();
   ui();
 }
+const cap = (t: string): string => t[0]!.toUpperCase() + t.slice(1);

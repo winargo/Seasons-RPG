@@ -13,7 +13,7 @@ import {
 } from './rules/village';
 import { load, store, wipe } from './save';
 import { choose, chosen as picked, type Quality } from './quality';
-import { listen as hearing, mixOf, music, setMix, sound } from './sound';
+import { listen as hearing, mixOf, music, rain, setMix, sound } from './sound';
 import { layout as ground } from './town/layout';
 import { Town } from './town/town';
 import { portrait } from './ui/portraits';
@@ -77,6 +77,7 @@ function go(to: Screen): void {
 }
 /** The music follows the screen, and turns tense while the Doorman is awake. */
 function tune(): void {
+  if (screen !== 'home') rain(0);
   if (screen === 'fight') music('fight');
   else if (screen === 'maze') music(run?.hunters.some((h) => h.kind === 'doorman' && h.awake) ? 'chase' : 'maze');
   else music('village', { season: village ? seasonOf(village) : 'spring', night: screen === 'home' && town?.night() });
@@ -670,7 +671,11 @@ hole.addEventListener('contextmenu', (e) => { e.preventDefault(); if (screen ===
 let touching = false;
 addEventListener('pointerdown', () => { touching = true; }, true);
 for (const t of ['pointerup', 'pointercancel', 'blur']) addEventListener(t, () => { touching = false; }, true);
-setInterval(() => { if (screen === 'home' && !document.hidden && !touching) drawHome(); }, 1000);
+setInterval(() => {
+  if (screen !== 'home' || document.hidden) return;
+  if (!touching) drawHome();
+  tune();
+}, 1000);
 setInterval(() => { if (screen === 'home' && !document.hidden) save(); }, 15000);
 
 hearing();

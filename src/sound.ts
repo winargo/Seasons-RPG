@@ -288,3 +288,21 @@ function schedule(): void {
   if (p.next < ctx.currentTime) p.next = ctx.currentTime + 0.05;
   while (p.next < ctx.currentTime + 0.3) { p.song.play(p.step, p.next, p.bus, len); p.next += len; p.step++; }
 }
+
+/* ---------- rain ---------- */
+
+let shower: GainNode | null = null;
+/** Soft rain on the roofs, 0 for none and 1 for a downpour. */
+export function rain(amount: number): void {
+  if (!ctx || ctx.state !== 'running') return;
+  if (!shower) {
+    if (amount < 0.02) return;
+    const src = ctx.createBufferSource(), low = ctx.createBiquadFilter(), high = ctx.createBiquadFilter();
+    src.buffer = hissBuf; src.loop = true;
+    low.type = 'lowpass'; low.frequency.value = 2400; high.type = 'highpass'; high.frequency.value = 500;
+    shower = ctx.createGain(); shower.gain.value = 0;
+    src.connect(high).connect(low).connect(shower).connect(sfxBus);
+    src.start();
+  }
+  shower.gain.setTargetAtTime(amount * 0.11, ctx.currentTime, 0.6);
+}

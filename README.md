@@ -46,7 +46,7 @@ The town hall opens everything else. A guided start leads the player through all
 
 The buildings are simple samples, meant to be changed. Start `npm run dev` first.
 
-**Move things about.** Open <http://localhost:5173/?arrange>. Drag a building, a house or a tree, turn it, resize it, and press **Save**. This writes `src/town/layout.json`. You can also edit that file by hand. Roads are lists of points in the same file.
+**Move things about.** Open <http://localhost:5173/?arrange>. Drag a building, a house, a lamp, a bench or a tree, turn it, resize it, and press **Save**. **Add** puts down new lamps, benches, wells, carts, flower beds, bushes, signs, ponds, hay and fences. **Time** shows the village at day, dusk, night or in the rain. This writes `src/town/layout.json`. You can also edit that file by hand. Roads are lists of points in the same file.
 
 **Change a building's shape.** Open <http://localhost:5173/?look=farm> to see one building at all its levels, or `?look=all` for every building. Then edit its recipe in `src/town/buildings.ts`. The page reloads when you save. A recipe is a list of blocks:
 
@@ -57,6 +57,10 @@ k.door(0, 0, 1.3);
 ```
 
 **Use your own 3D model.** Save it as `src/town/models/farm.glb` and it replaces the sample farm. `farm-3.glb` is used from level 3 up. Sizes and export settings are in [`src/town/models/README.md`](src/town/models/README.md).
+
+## Day, night and weather
+
+A day in the village lasts 12 minutes. At dusk the lamps, windows and torches light up, and the music turns quiet. Spring brings petals and short showers, summer nights have fireflies, autumn drops leaves and rain, and winter snows. Change the length of a day with `DAY_SECONDS` in `src/town/sky.ts`. Each building's lights are the `lights` list at the end of its recipe in `buildings.ts`.
 
 ## The labyrinth
 

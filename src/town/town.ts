@@ -5,20 +5,21 @@ import {
 } from 'three';
 import type { RaceId, SeasonId } from '../rules/basics';
 import { BUILDINGS, BUILDING_IDS, canBuild, MAKES, seasonOf, type Building, type Village } from '../rules/village';
-import { ABOVE } from '../view/palette';
 import type { Scene } from '../view/stage';
-import { home, LOOKS, plot } from './buildings';
+import { home, homeLight, LOOKS, plot, prop, type Light } from './buildings';
 import { Folk, SHEET } from './folk';
-import { outlines, scrap } from './kit';
+import { Kit, outlines, scrap, smoothness } from './kit';
 import { level, type Level } from '../quality';
 import { drop, land } from './land';
 import { layout, type Place } from './layout';
 import { loadModels, modelOf } from './models';
+import { Glow, hourOf, Weather, type Hour } from './sky';
+import { rain } from '../sound';
 
 const TILT = 0.84, FOV = 27;
 const DEG = Math.PI / 180;
 
-interface Standing { group: Group; key: string; tall: number; reach: number; spin: { part: Group; axis: 'x' | 'y' | 'z'; speed: number }[]; smoke: [number, number, number][]; pop: number }
+interface Standing { group: Group; key: string; tall: number; reach: number; lights: Light[]; spin: { part: Group; axis: 'x' | 'y' | 'z'; speed: number }[]; smoke: [number, number, number][]; pop: number }
 interface Puff { at: Vector3; go: Vector3; age: number; life: number; size: number; color: Color }
 export type Spot = Building | { race: RaceId };
 
@@ -33,6 +34,14 @@ export class Town implements Scene {
   private sky = new HemisphereLight('#dff1ff', '#a8b070', 2);
   private ground: Group | null = null;
   private homes = new Group();
+  private props = new Group();
+  private propsKey = '';
+  private glow: Glow;
+  private weather: Weather;
+  private season: SeasonId = 'spring';
+  private sunAt = new Vector3();
+  /** The light right now. Read by the music and the rain sound. */
+  hour: Hour = hourOf(Date.now() / 1000, 'spring');
   private groundKey = '';
   private homesKey = '';
   private v: Village | null = null;
@@ -72,6 +81,7 @@ export class Town implements Scene {
   constructor(host: HTMLElement, private tagBox: HTMLElement) {
     this.q = level();
     outlines(this.q.lines);
+    smoothness(this.q.detail < 1 ? 1 : 2);
     this.sharp = Math.min(devicePixelRatio || 1, this.q.ratio);
     this.renderer = new WebGLRenderer({ antialias: this.q.antialias, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(this.sharp);
@@ -86,7 +96,10 @@ export class Town implements Scene {
     this.sun.shadow.mapSize.set(this.q.shadow || 512, this.q.shadow || 512);
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.05;
-    this.world.add(this.sun, this.sky, this.homes);
+    this.world.add(this.sun, this.sky, this.homes, this.props);
+    this.world.fog = new Fog('#dff1ff', 60, 150);
+    this.glow = new Glow(this.world);
+    this.weather = new Weather(this.world, Math.round(60 + 240 * this.q.detail));
     this.folk = new Folk(this.world, layout);
     this.halo = new Mesh(new RingGeometry(0.92, 1, 48).rotateX(-Math.PI / 2), new MeshBasicMaterial({ color: '#fffaf0', transparent: true, depthWrite: false }));
     this.halo.visible = false;
@@ -109,7 +122,8 @@ export class Town implements Scene {
   open(v: Village, star: RaceId): void {
     this.v = v;
     const season = seasonOf(v);
-    this.light(season);
+    this.season = season;
+    if (this.propsKey !== season) { this.propsKey = season; this.placeProps(); }
     const key = `${season}${v.wall}`;
     if (key !== this.groundKey) { if (this.ground) drop(this.ground); this.ground = land(season, layout, v.wall, this.q.detail); this.world.add(this.ground); this.groundKey = key; this.shade(); }
     for (const b of BUILDING_IDS) this.raise(b, season);
@@ -122,14 +136,29 @@ export class Town implements Scene {
     }
     this.folk.set(v, star);
     this.label();
+    this.lamps();
   }
-  private light(season: SeasonId): void {
-    const p = ABOVE[season];
-    this.world.background = new Color(p.sky);
-    this.world.fog = new Fog(p.sky, 60, 150);
-    this.sun.color.set({ spring: '#fff1d2', summer: '#ffe9b8', autumn: '#ffd9a0', winter: '#eef4ff' }[season]);
-    this.sky.color.set({ spring: '#dff1ff', summer: '#dff1ff', autumn: '#ffe8d0', winter: '#e4eeff' }[season]);
-    this.sky.groundColor.set({ spring: '#a3bd78', summer: '#c2bb70', autumn: '#c99a62', winter: '#b4c4d8' }[season]);
+  private placeProps(): void {
+    for (const c of [...this.props.children]) scrap(c as Group);
+    // All the small things are one shape, so they cost the phone a single draw.
+    const k = new Kit(), lights: Light[] = [], m = new Matrix4(), turn = new Quaternion(), up = new Vector3(0, 1, 0);
+    for (const p of layout.props) {
+      m.compose(new Vector3(p.x, 0, p.z), turn.setFromAxisAngle(up, p.turn * DEG), new Vector3(p.size, p.size, p.size));
+      k.at(p.x, 0, p.z, p.turn * DEG, () => { for (const [x, y, z, size] of prop(p.kind, this.season, k).lights) { const w = new Vector3(x, y, z).applyMatrix4(m); lights.push([w.x, w.y, w.z, size * p.size]); } }, p.size);
+    }
+    const g = k.finish();
+    g.userData.lights = lights;
+    this.props.add(g);
+    this.shade();
+  }
+  /** Gather every lamp, torch and window for the night glow. */
+  lamps(): void {
+    const all: { at: Vector3; size: number }[] = [], put = (g: Group, list: Light[], size = 1): void => { for (const [x, y, z, s] of list) all.push({ at: g.localToWorld(new Vector3(x, y, z)), size: s * size * 1.25 }); };
+    this.world.updateMatrixWorld();
+    for (const s of this.standing.values()) put(s.group, s.lights);
+    for (const g of this.homes.children) put(g as Group, [homeLight]);
+    for (const g of this.props.children) put(g as Group, g.userData.lights as Light[]);
+    this.glow.set(all);
   }
   private raise(b: Building, season: SeasonId): void {
     const v = this.v!, level = v[b], open = v.hall >= BUILDINGS[b].opens, key = `${season}${level}${open}`, had = this.standing.get(b);
@@ -144,13 +173,21 @@ export class Town implements Scene {
     }
     stand(group, layout.buildings[b]);
     this.world.add(group);
-    this.standing.set(b, { group, key, tall: look.tall, reach: look.reach, spin, smoke: look.smoke ?? [], pop: 0 });
+    this.standing.set(b, { group, key, tall: look.tall, reach: look.reach, lights: own ? [] : look.lights ?? [], spin, smoke: look.smoke ?? [], pop: 0 });
     this.shade();
   }
   /** Shadows are only drawn again when something has changed, which keeps phones cool. */
   shade(): void { this.renderer.shadowMap.needsUpdate = true; }
   /** Put every building back where the layout says. */
-  settle(): void { for (const [b, s] of this.standing) stand(s.group, layout.buildings[b]); this.homes.children.forEach((g, i) => stand(g as Group, layout.homes[i]!)); this.shade(); }
+  settle(): void {
+    for (const [b, s] of this.standing) stand(s.group, layout.buildings[b]);
+    this.homes.children.forEach((g, i) => stand(g as Group, layout.homes[i]!));
+    this.placeProps();
+    this.shade();
+    this.lamps();
+  }
+  /** After props are added or removed at ?arrange. */
+  replaceProps(): void { this.placeProps(); this.lamps(); }
   rebuildLand(): void { this.groundKey = ''; if (this.v) this.open(this.v, this.folk.star ?? this.v.captain); }
 
   /* ---------- name tags ---------- */
@@ -243,7 +280,7 @@ export class Town implements Scene {
     el.addEventListener('wheel', (e) => { e.preventDefault(); this.zoomBy(Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.0022)); }, { passive: false });
   }
   /** True between dusk and dawn. */
-  night(): boolean { return false; }
+  night(): boolean { return this.hour.night > 0.5; }
   zoomBy(k: number): void { this.zoomGoal = Math.max(0.42, Math.min(1.6, this.zoomGoal * k)); }
   /** First sight of the village: from high up, gliding down. */
   arrive(): void { this.zoom = 1.7; this.zoomGoal = 1; }
@@ -302,6 +339,7 @@ export class Town implements Scene {
   /** The characters have just been drawn onto their sheet, so the 3D picture can use them. */
   after(dt: number): void {
     this.folk.refresh();
+    this.daylight(dt);
     for (const [b, s] of this.standing) {
       for (const p of s.spin) p.part.rotation[p.axis] += dt * p.speed * (b === 'farm' || b === 'sawmill' ? 1 : 0.6);
       if (s.pop > 0) {
@@ -324,6 +362,27 @@ export class Town implements Scene {
       if (this.slow.time / this.slow.frames > 0.03 && this.sharp > 1) { this.sharp = Math.max(1, this.sharp - 0.35); this.renderer.setPixelRatio(this.sharp); this.renderer.setSize(this.w, this.h); }
       this.slow = { frames: 0, time: 0 };
     }
+  }
+  private lastHour = -1;
+  /** Seconds added to the clock, so the arranging tool can show any hour. */
+  timeShift = 0;
+  /** Move the sun, colour the sky, and let it rain or snow. */
+  private daylight(dt: number): void {
+    const now = Date.now() / 1000 + this.timeShift;
+    if (Math.abs(now - this.lastHour) > 0.25) {
+      this.lastHour = now;
+      const h = (this.hour = hourOf(now, this.season));
+      this.world.background = h.sky;
+      if (this.world.fog) (this.world.fog as Fog).color.copy(h.sky);
+      this.sun.color.copy(h.sun); this.sun.intensity = h.sunI;
+      this.sky.color.copy(h.top); this.sky.groundColor.copy(h.bottom); this.sky.intensity = h.hemiI;
+      const at = h.dir.clone().multiplyScalar(34);
+      // Shadows are redrawn only once the sun has moved enough to notice.
+      if (at.distanceTo(this.sunAt) > 0.35) { this.sunAt.copy(at); this.sun.position.copy(at); this.shade(); }
+      if (document.body.dataset.screen === 'home') rain(h.wet);
+    }
+    this.weather.update(dt, now, this.season, this.hour.night, this.hour.wet, this.target, this.camera);
+    this.glow.update(now, this.hour.night, this.camera);
   }
   private drawPuffs(dt: number): void {
     const m = new Matrix4(), q = new Quaternion();

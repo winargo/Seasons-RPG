@@ -17,7 +17,9 @@ export const SOLID = new MeshLambertMaterial({ vertexColors: true });
 export const GLOW = new MeshBasicMaterial({ vertexColors: true });
 /** The dark line around every shape, so buildings match the drawn characters. Set LINE to 0 for none. */
 export const LINE = 0.0021;
-let lines = true;
+let lines = true, round = 2;
+/** Rounder balls on fast devices, plainer on slow ones. */
+export function smoothness(n: 1 | 2): void { round = n; }
 /** Turn the outlines off on slow devices: they double the shapes to draw. */
 export function outlines(on: boolean): void { lines = on; }
 export const EDGE = new ShaderMaterial({
@@ -91,7 +93,7 @@ export class Kit {
   }
   /** A ball around its middle. `sy` squashes it. */
   ball(color: string, r: number, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1, o: { glow?: boolean; rough?: boolean } = {}): this {
-    const g = new IcosahedronGeometry(r, o.rough ? 1 : 2);
+    const g = new IcosahedronGeometry(r, o.rough ? 1 : round);
     if (!o.rough) { const p = g.attributes.position!, n = g.attributes.normal!; for (let i = 0; i < p.count; i++) n.setXYZ(i, p.getX(i) / r, p.getY(i) / r, p.getZ(i) / r); }
     return this.add(g.scale(sx, sy, sz), color, x, y, z, {}, o.glow);
   }
