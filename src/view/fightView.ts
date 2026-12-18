@@ -1,7 +1,7 @@
 import { sound } from '../sound';
 import { Container, Graphics, Text } from 'pixi.js';
 import type { SeasonId } from '../rules/basics';
-import { tick, useSkill, type Fight, type FightEvent, type Unit } from '../rules/fight';
+import { FIGHT_STEP, tick, useSkill, type Fight, type FightEvent, type Unit } from '../rules/fight';
 import type { Village } from '../rules/village';
 import { Foe } from './foe';
 import { INK, raceOf, TIERS } from './looks';
@@ -19,6 +19,7 @@ export class FightView implements Scene {
   onEnd: ((won: boolean) => void) | null = null;
   onChange: (() => void) | null = null;
   fast = false;
+  private acc = 0;
   auto = false;
   private back = new Container();
   private world = new Container();
@@ -47,6 +48,7 @@ export class FightView implements Scene {
   }
 
   open(fight: Fight, village: Village, season: SeasonId): void {
+    this.acc = 0;
     this.fight = fight;
     this.village = village;
     this.season = season;
@@ -106,11 +108,14 @@ export class FightView implements Scene {
   update(dt: number): void {
     const f = this.fight;
     if (!f) return;
-    const steps = this.fast ? 2 : 1;
-    for (let i = 0; i < steps; i++) {
+    // The fight itself moves in fixed steps; only the drawing follows the screen's frames.
+    const speed = this.fast ? 2 : 1;
+    this.acc = Math.min(this.acc + dt * speed, 0.25);
+    while (this.acc >= FIGHT_STEP) {
+      this.acc -= FIGHT_STEP;
       if (!f.over) {
         const was = new Map(f.units.map((u) => [u.id, u.x]));
-        this.show(tick(f, dt));
+        this.show(tick(f, FIGHT_STEP));
         this.sync();
         if (this.auto) for (const u of f.units) if (u.race && u.charge >= 1 && !u.down && (u.race !== 'orc' || f.units.some((x) => x.race && !x.down && x.hp < x.max * 0.7))) this.show(useSkill(f, u.id));
         for (const u of f.units) {
@@ -119,10 +124,10 @@ export class FightView implements Scene {
           a.play(Math.abs(u.x - (was.get(u.id) ?? u.x)) > 0.2 ? 'walk' : 'idle');
         }
       }
-      for (const a of this.actors.values()) a.update(dt);
-      this.moveShots(dt);
-      this.movePops(dt);
     }
+    for (const a of this.actors.values()) a.update(dt * speed);
+    this.moveShots(dt * speed);
+    this.movePops(dt * speed);
     const live = f.units.filter((u) => !u.down && !u.wall);
     const heroes = live.filter((u) => u.race), foes = live.filter((u) => u.foe);
     const mid = heroes.length && foes.length ? (Math.min(...heroes.map((u) => u.x)) + Math.min(...foes.map((u) => u.x)) + 60) / 2 : heroes.length ? heroes.reduce((n, u) => n + u.x, 0) / heroes.length : 400;

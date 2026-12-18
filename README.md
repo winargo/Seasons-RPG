@@ -2,7 +2,7 @@
 
 A village builder with a labyrinth under the hill. Grow food, saw timber, raise a 3D village building by building, pack for a trip into a living labyrinth, bring gear home, and hold the wall when the raiders come. Six races, four outfits, characters drawn and animated in code.
 
-It runs in the browser, on a phone or a computer. Written in TypeScript with three.js for the village and PixiJS for the characters, the labyrinth and the fights. No game engine. This is a playable prototype: no server, no shop, and nothing costs money.
+It runs in the browser, on a phone or a computer. Written in TypeScript with three.js for the village and PixiJS for the characters, the labyrinth and the fights. No game engine. This is a playable prototype with an optional server. There is no shop, and nothing costs money.
 
 ## Run it
 
@@ -15,10 +15,39 @@ npm run dev       # then open http://localhost:5173
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Checks the rules: fair floors, fights, food, unlocks, and that the guided start can always be finished |
+| `npm run server` | Starts the game server on port 8787. With it running, `npm run dev` plays online |
+| `npm test` | Checks the rules and the server: fair floors, fights, food, unlocks, the guided start, accounts, and that trips and raids replay |
 | `npm run balance` | Plays 60 villages for a year and prints how hard the game is |
 | `npm run build` | Builds the website into `dist/`. Players can install it on their home screen and play offline |
 | `npm run build:one` | Builds the whole game as one file, `dist-one/index.html`. Double-click it to play, or send it to someone |
+
+## The server
+
+The game plays without a server: everything is kept in the browser. With a server, the village is kept online, a guest can choose a name and password to play on another device, and the game cannot be cheated from the browser:
+
+- **Calls at the lantern** are rolled by the server.
+- **Trips** start with a floor the server picks. When the party comes home, the game sends every move, and the server replays the whole trip with the same rules. Only what really happened is kept.
+- **Raids** are replayed the same way, from the moment each skill was used.
+- **Everything else** (building, collecting, gear, outfits) is checked by the same rules the game uses, in `src/rules/act.ts`.
+
+The game finds the server by itself when it runs at the same address. To try it, run `npm run server` in one terminal and `npm run dev` in another.
+
+The server keeps its data in PostgreSQL. Without `DATABASE_URL` it runs a small PostgreSQL of its own in `.data/` (PGlite), so nothing needs installing. For a real deployment:
+
+```
+docker compose up --build        # the game and PostgreSQL, on http://localhost:8787
+```
+
+Or build it and run it with your own PostgreSQL and PM2:
+
+```
+npm run build && npm run build:server
+DATABASE_URL=postgres://user:password@host:5432/seasons pm2 start dist-server/main.js --name seasons
+```
+
+The server also serves the game itself, so one address is all players need. Other settings are at the top of `server/main.ts`.
+
+What the server does not stop yet: a player who reads the browser's memory can see where the traps are on the current floor. Hiding the floor would mean asking the server on every step.
 
 ## Put it online for testers
 
@@ -87,10 +116,14 @@ Controls: swipe, tap a ringed tile, or use the arrow keys. `Space` waits. Right-
 | `src/rules/fight.ts`, `gear.ts` | Hero and monster numbers, skills, gear levels |
 | `src/town/` | The 3D village: buildings, land, camera, layout, walking villagers |
 | `src/view/` | Characters, labyrinth and fights, drawn in 2D |
+| `src/rules/act.ts`, `trip.ts` | Village actions and trips as data, shared by the game and the server |
+| `server/` | The game server: accounts, saves, calls, and checking trips and raids |
+| `src/net.ts` | How the game talks to the server |
+| `src/sound.ts` | All music and sound, made in code |
 | `src/main.ts`, `src/style.css` | Screens and buttons |
 | `season-boards/` | The first prototype, a set of season puzzles. It runs on its own |
 
-The files in `src/rules` have no drawing or browser code, so a server can run them later to check results and decide gacha calls.
+The files in `src/rules` have no drawing or browser code, so the server runs them too.
 
 ## Common changes
 

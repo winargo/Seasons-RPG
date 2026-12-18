@@ -2,16 +2,20 @@ import '@fontsource/caprasimo/400.css';
 import '@fontsource-variable/figtree/index.css';
 import './style.css';
 import { Rng, SEASONS, SEASON_STEPS, seasonAt, type Dir, type RaceId, type SeasonId } from './rules/basics';
-import { HERO, healthAfter, startFight, type Fight } from './rules/fight';
+import { HERO, startFight, type Fight } from './rules/fight';
 import { LAST_FLOOR } from './rules/floor';
 import { SLOTS, type Gear, type Slot } from './rules/gear';
 import { advance, advice, CHAPTERS, STEPS, stepOf, type Goal } from './rules/guide';
-import { afterFight, floorThreat, goHome, nextFloor, startRun, step, toggleMark, type Bag, type Run, type RunEvent } from './rules/run';
+import { type Run, type RunEvent } from './rules/run';
+import { act, type Act } from './rules/act';
+import { beginTrip, climb, down, endFight, finish, go as goTrip, mark as markCell, replayTrip, type End, type Trip } from './rules/trip';
+import * as server from './net';
+import { net } from './net';
 import {
-  afterRaid, better, blocked, bringHome, build, BUILDINGS, BUILDING_IDS, call, CALL_COST, CALL_ODDS, collect, emptyBag, fighter, grow, HALL_NEEDS, HARVEST, levelOf, MAKES, melt, missing, newVillage,
-  pack, packFor, perMinute, price, raidDue, raidSetup, raidsOpen, raidWaves, roomFor, seasonOf, TRIPS_PER_SEASON, turnBack, wear, wearBest, type Building, type Maker, type OutfitId, type Stores, type Village,
+  afterRaid, better, blocked, BUILDINGS, BUILDING_IDS, call, CALL_COST, CALL_ODDS, grow, HALL_NEEDS, HARVEST, levelOf, MAKES, missing, newVillage,
+  pack, packFor, perMinute, price, raidDue, raidSetup, raidsOpen, raidWaves, roomFor, seasonOf, TRIPS_PER_SEASON, turnBack, type Building, type Called, type Maker, type OutfitId, type Stores, type Village,
 } from './rules/village';
-import { load, store, wipe } from './save';
+import { keepTrip, load, readTrip, store, wipe } from './save';
 import { choose, chosen as picked, type Quality } from './quality';
 import { listen as hearing, mixOf, music, rain, setMix, sound } from './sound';
 import { layout as ground } from './town/layout';
@@ -37,6 +41,11 @@ type Drawer = 'troop' | 'call' | 'pack' | Building;
 let screen: Screen = 'cast';
 let village: Village;
 let run: Run | null = null;
+/** The trip in progress. `run` is its run, kept separately because so much of the drawing reads it. */
+let trip: Trip | null = null;
+const setTrip = (t: Trip | null): void => { trip = t; run = t?.run ?? null; };
+/** Start the next village over the old one, on the server. */
+let fresh = false;
 let drawer: Drawer | null = null;
 let last = Date.now();
 let chosen: RaceId = 'skeleton';
@@ -52,7 +61,17 @@ let shownCall = '';
 
 const cap = (s: string): string => s[0]!.toUpperCase() + s.slice(1);
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
-const save = (): void => store({ village, run, at: last });
+const save = (): void => {
+  const kept = trip ? { seed: trip.seed, moves: trip.moves } : null;
+  if (net.on) keepTrip(kept); else store({ village, trip: kept, at: last });
+};
+/** Do something in the village, here and on the server. */
+function doAct(x: Act): boolean {
+  const ok = act(village, x);
+  if (ok) server.send(x);
+  return ok;
+}
+const problem = (e: unknown): string => (e instanceof server.Problem ? e.message : 'Something went wrong.');
 const face = (race: RaceId, outfit = village?.outfits[race] ?? 'village'): string => `<img src="${portrait(stage.app, race, outfit)}" alt="" width="64" height="64">`;
 const weaponName: Record<RaceId, string> = { human: 'sword', elf: 'bow', dwarf: 'hammer', orc: 'cleaver', fairy: 'forge staff', skeleton: 'shovel' };
 const gearName = (g: Gear, race?: RaceId): string => (g.slot === 'weapon' && race ? `${TIERS[g.tier].label} ${weaponName[race]}` : g.name);
@@ -91,7 +110,8 @@ function drawCast(): void {
     <div class="who"><h2>${r.name}, ${r.job}</h2><p>${r.role} <b>${HERO[chosen].skill}:</b> ${lower(HERO[chosen].does)}.</p></div>
     <div class="faces" role="group" aria-label="Choose a character">${RACES.map((x) => `<button type="button" data-do="pick" data-race="${x.id}" aria-pressed="${x.id === chosen}">${face(x.id, x.id === chosen ? draftOutfit : 'village')}<span>${x.label}</span></button>`).join('')}</div>
     <div class="chips" role="group" aria-label="Choose an outfit">${OUTFITS.map((o) => `<button type="button" data-do="dress" data-outfit="${o.id}" aria-pressed="${o.id === draftOutfit}">${o.label}</button>`).join('')}</div>
-    <button type="button" class="solid big" data-do="found">Start as ${r.name}</button>`;
+    <button type="button" class="solid big" data-do="found">Start as ${r.name}</button>
+    ${net.on ? '<button type="button" class="plain small" data-do="signin-open">I already have a village</button>' : ''}`;
 }
 const lower = (s: string): string => s[0]!.toLowerCase() + s.slice(1);
 
@@ -115,6 +135,7 @@ function drawHome(): void {
   const year = Math.floor(village.season / 4) + 1;
   fill(top, `
     <div class="bar"><h1>${cap(s)}, year ${year}</h1><div class="stores">${chip('food', village.food)}${chip('timber', village.timber)}${chip('iron', village.iron)}${chip('embers', village.embers)}</div><button type="button" class="menu" data-do="help" aria-label="Help and settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></button></div>
+    ${net.trouble ? '<p class="trips offline">Not connected. Your changes are kept and sent when the connection is back.</p>' : ''}
     ${raidsOpen(village) ? `<p class="trips"><i aria-hidden="true">${tripDots()}</i>${due ? 'Raiders are at the wall' : `Raid after ${plural(left, 'more trip')}`}</p>` : ''}`);
   for (const [kind, box] of [['food', '.food'], ['timber', '.timber']] as const) top.querySelector(`.stores ${box}`)?.classList.toggle('full', village[kind] >= room);
   document.body.dataset.drawer = drawer ?? '';
@@ -299,15 +320,23 @@ function drawMaze(): void {
 const wind = (d: Dir): string => `<svg viewBox="0 0 24 24" aria-hidden="true" style="transform:rotate(${{ right: 0, down: 90, left: 180, up: 270 }[d]}deg)"><path d="M3 12h15M12 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const tell = (text: string, kind: typeof lineKind = ''): void => { line = text; lineKind = kind; };
 
-function enter(): void {
+let entering = false;
+async function enter(): Promise<void> {
   pass();
-  const seed = (village.seed * 31 + village.season * 4001 + village.gone * 97 + village.raidsLost * 7 + 11) | 0;
-  if (!pack(village)) { drawer = 'pack'; drawHome(); return; }
-  run = startRun(seed, village.party, seasonOf(village));
+  if (entering) return;
+  if (!village.gate || missing(village).length) { drawer = 'pack'; drawHome(); return; }
+  let seed = (village.seed * 31 + village.season * 4001 + village.gone * 97 + village.raidsLost * 7 + 11) | 0;
+  if (net.on) {
+    entering = true;
+    try { const r = await server.tripStart(); village = r.village; last = Date.now(); seed = r.seed; }
+    catch (e) { entering = false; tellNews('', problem(e)); return; }
+    entering = false;
+  } else if (!pack(village)) { drawer = 'pack'; drawHome(); return; }
+  setTrip(beginTrip(village, seed));
   marking = false;
   drawer = null;
   tell(coach() || 'Find treasure, then get it home.');
-  maze.open(run, village);
+  maze.open(run!, village);
   save();
   go('maze');
 }
@@ -328,8 +357,9 @@ async function walk(dir: Dir | 'wait'): Promise<void> {
   if (busy) { queued = () => void walk(dir); return; }
   if (run.at === run.floor.stairs && dir === 'wait') return;
   setBusy(true);
-  const events = step(run, dir);
+  const events = goTrip(trip!, village, dir);
   if (!events) { if (dir !== 'wait') await maze.refuse(dir); setBusy(false); return; }
+  save();
   const here = run;
   if (!events.some((e) => e.t === 'move' && e.travel === 'wait') || events.length > 1) tell('');
   narrate(events);
@@ -344,7 +374,7 @@ async function walk(dir: Dir | 'wait'): Promise<void> {
   setBusy(false);
   const f = events.find((e) => e.t === 'fight');
   if (f?.t === 'fight') { queued = null; return openFight(f); }
-  if (events.some((e) => e.t === 'fall')) { queued = null; nextFloor(run, 0); tell(`You fell to floor ${run.floor.level}. Find a way out.`, 'bad'); maze.open(run, village); save(); go('maze'); return; }
+  if (events.some((e) => e.t === 'fall')) { queued = null; tell(`You fell to floor ${run.floor.level}. Find a way out.`, 'bad'); maze.open(run, village); save(); go('maze'); return; }
   const q = queued;
   queued = null;
   q?.();
@@ -374,12 +404,11 @@ function narrate(events: RunEvent[]): void {
 
 function openFight(e: Extract<RunEvent, { t: 'fight' }>): void {
   const r = run!;
-  fight = startFight({ heroes: r.party.map((p) => fighter(village, p, r.health[p])), forge: village.forge, waves: [e.kinds], threat: floorThreat(r.floor.level), seed: r.seed + r.steps * 13, ambush: e.ambush });
-  arena.onEnd = (won) => {
-    const f = fight!;
+  fight = trip!.fight!.f;
+  arena.onEnd = () => {
     fight = null;
-    const loot = afterFight(r, e.ids, won, healthAfter(f));
-    if (!loot) return lostTrip();
+    const loot = endFight(trip!);
+    if (!loot) { void finishTrip(); return; }
     const parts = [...loot.gear!.map((g) => `${g.name}, level ${g.level}`), loot.timber ? `${loot.timber} timber` : '', loot.iron ? `${loot.iron} iron` : '', loot.embers ? plural(loot.embers, 'ember') : ''].filter(Boolean);
     tell(`Won. You found ${parts.join(', ')}.`, 'good');
     maze.open(r, village);
@@ -394,10 +423,12 @@ function openFight(e: Extract<RunEvent, { t: 'fight' }>): void {
 function openRaid(): void {
   sound('horn');
   fight = startFight(raidSetup(village));
+  const f = fight;
   arena.onEnd = (won) => {
     fight = null;
     const before = village.season;
     const out = afterRaid(village, won);
+    if (net.on) void server.raid(f.log, f.ticks).then((r) => { village = r.village; last = Date.now(); refresh(); }, (e) => { if (e instanceof server.Problem && e.village) { village = e.village; refresh(); } tellNews('That raid was not saved', problem(e), 5000); });
     save();
     home();
     const yearDone = village.season === 4;
@@ -439,32 +470,49 @@ arena.onChange = tickFight;
 
 /* ---------- coming home ---------- */
 
-function finishTrip(): void {
-  const r = run!;
-  goHome(r);
-  if (emptyBag(r.bag) && r.floor.level === 1) {
-    const p = turnBack(village);
-    run = null;
-    home();
-    open(`<h2>Back so soon</h2><p>You turned around with an empty bag, so the trip does not count and nothing was used up.</p><div class="stores">${chip('food', `+${p.food}`)}${chip('timber', `+${p.timber}`)}</div><button type="button" class="solid" data-do="close">To the village</button>`);
+async function finishTrip(): Promise<void> {
+  const t = trip!, end = finish(village, t);
+  setTrip(null);
+  keepTrip(null);
+  home();
+  tellEnd(end);
+  if (!net.on) return;
+  try {
+    const r = await server.tripEnd(t.seed, t.moves);
+    village = r.village;
+    last = Date.now();
+    refresh();
+    if (r.end === 'refused') tellNews('The server did not count that trip', 'It could not be checked, so nothing from it was kept.', 6000);
+  } catch (e) {
+    tellNews('Not saved yet', `${problem(e)} The trip is kept and will be sent when the connection is back.`, 6000);
+  }
+}
+function tellEnd(end: End): void {
+  if (end.end === 'back') {
+    open(`<h2>Back so soon</h2><p>You turned around with an empty bag, so the trip does not count and nothing was used up.</p><div class="stores">${chip('food', `+${end.pack.food}`)}${chip('timber', `+${end.pack.timber}`)}</div><button type="button" class="solid" data-do="close">To the village</button>`);
     return;
   }
-  const floor = r.floor.level, bag: Bag = bringHome(village, r);
-  run = null;
-  home();
+  if (end.end === 'lost') {
+    open(`<h2>Carried out from floor ${end.floor}</h2><p>Your party fell and the labyrinth kept the bag. Everyone still has the gear they were wearing.</p><p>${end.floor > 1 ? 'Going home one floor sooner keeps what you find.' : 'Read the numbers before you step, and ambush sleepers instead of waiting beside them.'}</p>
+      <button type="button" class="solid" data-do="close">To the village</button>`);
+    return;
+  }
+  const bag = end.bag;
   sound('home');
-  open(`<h2>Home from floor ${floor}</h2>${bag.gear.length ? `<ul class="loot">${bag.gear.map((g) => `<li class="tier${g.tier}">${g.name} <b>Lv ${g.level}</b></li>`).join('')}</ul>` : '<p>No gear this time.</p>'}
+  open(`<h2>Home from floor ${end.floor}</h2>${bag.gear.length ? `<ul class="loot">${bag.gear.map((g) => `<li class="tier${g.tier}">${g.name} <b>Lv ${g.level}</b></li>`).join('')}</ul>` : '<p>No gear this time.</p>'}
     <div class="stores">${chip('timber', `+${bag.timber}`)}${chip('iron', `+${bag.iron}`)}${chip('embers', `+${bag.embers}`)}</div>
     <div class="row">${bag.gear.length ? '<button type="button" class="solid" data-do="bestclose">Give out the best gear</button>' : ''}<button type="button" class="${bag.gear.length ? 'plain' : 'solid'}" data-do="close">To the village</button></div>`);
 }
-function lostTrip(): void {
-  const floor = run!.floor.level;
-  bringHome(village, run!);
-  run = null;
-  home();
-  open(`<h2>Carried out from floor ${floor}</h2><p>Your party fell and the labyrinth kept the bag. Everyone still has the gear they were wearing.</p><p>${floor > 1 ? 'Going home one floor sooner keeps what you find.' : 'Read the numbers before you step, and ambush sleepers instead of waiting beside them.'}</p>
-    <button type="button" class="solid" data-do="close">To the village</button>`);
+/** The server's village has arrived: show it. */
+function refresh(): void {
+  if (screen !== 'home') return;
+  if (!village.owned.includes(chosen)) chosen = village.captain;
+  town.open(village, chosen);
+  drawHome();
 }
+server.hooks.village = (v) => { if (screen === 'home' || screen === 'cast') { village = v; last = Date.now(); refresh(); } };
+server.hooks.trouble = () => { if (screen === 'home') drawHome(); };
+
 /** Back to the village, wherever you were. */
 function home(): void {
   if (!village.owned.includes(chosen)) chosen = village.captain;
@@ -484,15 +532,44 @@ function settings(): string {
   return `<div class="settings"><h2>Settings</h2>
     <label><span>Music</span><input type="range" min="0" max="100" step="5" value="${Math.round(m.music * 100)}" data-set="music"></label>
     <label><span>Sounds</span><input type="range" min="0" max="100" step="5" value="${Math.round(m.sounds * 100)}" data-set="sounds"></label>
-    <label class="tick"><input type="checkbox" data-set="muted" ${m.muted ? 'checked' : ''}><span>Mute everything (press <kbd>M</kbd>)</span></label>
+    <label class="check"><input type="checkbox" data-set="muted" ${m.muted ? 'checked' : ''}><span>Mute everything (press <kbd>M</kbd>)</span></label>
     ${SETTINGS_MORE()}</div>`;
 }
+const esc = (t: string): string => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+/** With a server: who is playing, and a way to keep the village under a name. */
+function account(): string {
+  if (!net.on) return '';
+  const fields = (fresh: boolean): string => `<label><span>Name</span><input id="who" autocomplete="username" maxlength="20" spellcheck="false"></label>
+    <label><span>Password</span><input id="secret" type="password" autocomplete="${fresh ? 'new' : 'current'}-password" maxlength="200"></label>`;
+  return `<div class="account"><h3>Account</h3>${net.name
+    ? `<p>Signed in as <b>${esc(net.name)}</b>. Your village is kept on the server.</p><div class="row"><button type="button" class="plain small" data-do="signout">Sign out</button></div>`
+    : village ? `<p>You are playing as a guest. Choose a name and password to open this village on another device.</p>${fields(true)}
+      <div class="row"><button type="button" class="solid small" data-do="claim">Keep my village</button><button type="button" class="plain small" data-do="signin-open">I have an account</button></div>`
+    : `<p>Already have a village? Sign in to play it here.</p>${fields(false)}<div class="row"><button type="button" class="solid small" data-do="signin">Sign in</button></div>`}
+    <p class="note" id="said" hidden></p></div>`;
+}
+const say = (text: string): void => { const n = document.getElementById('said'); if (n) { n.textContent = text; n.hidden = false; } };
+const typed = (): { name: string; password: string } => ({ name: (document.getElementById('who') as HTMLInputElement | null)?.value ?? '', password: (document.getElementById('secret') as HTMLInputElement | null)?.value ?? '' });
+/** Signed in on this device: bring that village here. */
+function arrive(me: { village: Village | null; trip: { seed: number } | null }): void {
+  sheet.close();
+  if (!me.village) { setTrip(null); go('cast'); return; }
+  village = me.village;
+  last = Date.now();
+  setTrip(null);
+  keepTrip(null);
+  shownGoal = '';
+  home();
+  if (me.trip) tellNews('A trip was still going on another device', 'Finish it there, or it ends when you next go down.', 5000);
+}
+
 /** The browser offers installing only once it trusts the site; keep the offer for the Install button. */
 let install: (Event & { prompt?: () => Promise<void> }) | null = null;
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); install = e; });
 const standalone = (): boolean => matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
 const SETTINGS_MORE = (): string => `
     <label><span>Picture</span><select data-set="quality">${([['auto', 'Automatic'], ['high', 'Sharp'], ['low', 'Fast, for older phones']] as [Quality, string][]).map(([v, t]) => `<option value="${v}" ${picked() === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    ${account()}
     ${standalone() || import.meta.env.MODE === 'one' ? '' : install ? '<button type="button" class="solid small" data-do="install">Install the game</button>'
       : /iPhone|iPad/.test(navigator.userAgent) ? '<p class="note">To install: tap Share, then Add to Home Screen.</p>' : ''}`;
 document.addEventListener('input', (e) => {
@@ -527,15 +604,19 @@ const actions: Record<string, (b: HTMLElement) => void> = {
   dress: (b) => {
     const o = b.dataset.outfit as OutfitId;
     if (screen === 'cast') { draftOutfit = o; cast.show(chosen, o, 1); drawCast(); return; }
-    village.outfits[chosen] = o;
+    doAct({ a: 'dress', race: chosen, outfit: o });
     town.open(village, chosen);
     town.folk.play(chosen, 'cast');
     save();
     drawHome();
   },
-  found: () => {
-    village = newVillage(chosen, draftOutfit, (Math.random() * 1e9) | 0);
-    run = null;
+  found: async (b) => {
+    if (net.on) {
+      (b as HTMLButtonElement).disabled = true;
+      try { village = await server.found(chosen, draftOutfit, fresh); fresh = false; }
+      catch (e) { (b as HTMLButtonElement).disabled = false; tellNews('', problem(e), 4000); return; }
+    } else village = newVillage(chosen, draftOutfit, (Math.random() * 1e9) | 0);
+    setTrip(null);
     last = Date.now();
     shownGoal = '';
     home();
@@ -546,6 +627,27 @@ const actions: Record<string, (b: HTMLElement) => void> = {
   pack: () => { drawer = 'pack'; town.visit('gate'); drawHome(); },
   shut: () => { drawer = null; slotOpen = null; moveOn(); drawHome(); },
   help: showHelp,
+  claim: async (b) => {
+    const { name, password } = typed();
+    (b as HTMLButtonElement).disabled = true;
+    try { await server.claim(name, password); showHelp(); say(`Saved. Sign in as ${name} on any device.`); }
+    catch (e) { (b as HTMLButtonElement).disabled = false; say(problem(e)); }
+  },
+  'signin-open': () => {
+    open(`<div class="settings account"><h2>Sign in</h2><p>Your village opens here, as you left it.</p>
+      <label><span>Name</span><input id="who" autocomplete="username" maxlength="20" spellcheck="false"></label>
+      <label><span>Password</span><input id="secret" type="password" autocomplete="current-password" maxlength="200"></label>
+      <p class="note" id="said" hidden></p>
+      <div class="row"><button type="button" class="solid" data-do="signin">Sign in</button><button type="button" class="plain" data-do="close">Cancel</button></div>
+      ${village && !net.name ? '<p class="note">The guest village on this device will be left behind.</p>' : ''}</div>`);
+  },
+  signin: async (b) => {
+    const { name, password } = typed();
+    (b as HTMLButtonElement).disabled = true;
+    try { arrive(await server.signIn(name, password)); }
+    catch (e) { (b as HTMLButtonElement).disabled = false; say(problem(e)); }
+  },
+  signout: async () => { await server.signOut(); sheet.close(); setTrip(null); keepTrip(null); chosen = 'skeleton'; cast.show(chosen, draftOutfit, 1); go('cast'); },
   install: () => { void install?.prompt?.(); install = null; sheet.close(); },
   visit: (b) => visit(b.dataset.building as Building),
   show: () => {
@@ -558,25 +660,23 @@ const actions: Record<string, (b: HTMLElement) => void> = {
   collect: (b) => {
     const from = b.dataset.from as Maker, kind = MAKES[from].makes, at = town.tagAt(from);
     pass();
-    const n = collect(village, from);
+    const had = village[kind];
+    doAct({ a: 'collect', m: from });
+    const n = village[kind] - had;
     if (n) { fly(kind, at, n); sound('collect', { pitch: kind === 'food' ? 1 : 0.8 }); }
     else tellNews('', `There is no more room for ${kind}. ${village.store ? 'Raise the storehouse' : 'A storehouse'} makes space.`, 3000);
     moveOn(); drawHome();
   },
-  party: () => {
-    if (village.party.includes(chosen)) village.party = village.party.filter((r) => r !== chosen);
-    else village.party = [...village.party.slice(0, 2), chosen];
-    save(); drawHome();
-  },
+  party: () => { doAct({ a: 'party', race: chosen }); save(); drawHome(); },
   slot: (b) => { const s = b.dataset.slot as Slot; slotOpen = slotOpen === s ? null : s; drawHome(); },
-  wear: (b) => { const g = village.stash.find((x) => x.id === Number(b.dataset.gear)); if (g) wear(village, chosen, g); slotOpen = null; town.open(village, chosen); town.folk.play(chosen, 'attack'); moveOn(); drawHome(); },
-  best: () => { wearBest(village); slotOpen = null; town.open(village, chosen); town.folk.play(chosen, 'cast'); moveOn(); drawHome(); },
-  bestclose: () => { wearBest(village); town.open(village, chosen); town.folk.play(chosen, 'cast'); sheet.close(); moveOn(); drawHome(); },
-  melt: () => { melt(village); slotOpen = null; moveOn(); drawHome(); },
+  wear: (b) => { doAct({ a: 'wear', race: chosen, gear: Number(b.dataset.gear) }); slotOpen = null; town.open(village, chosen); town.folk.play(chosen, 'attack'); moveOn(); drawHome(); },
+  best: () => { doAct({ a: 'best' }); slotOpen = null; town.open(village, chosen); town.folk.play(chosen, 'cast'); moveOn(); drawHome(); },
+  bestclose: () => { doAct({ a: 'best' }); town.open(village, chosen); town.folk.play(chosen, 'cast'); sheet.close(); moveOn(); drawHome(); },
+  melt: () => { doAct({ a: 'melt' }); slotOpen = null; moveOn(); drawHome(); },
   build: (el) => {
     const b = el.dataset.building as Building;
     pass();
-    if (!build(village, b)) { sound('nope'); return; }
+    if (!doAct({ a: 'build', b })) { sound('nope'); return; }
     sound(b === 'hall' ? 'level' : 'build');
     town.open(village, chosen);
     town.celebrate(b);
@@ -586,25 +686,33 @@ const actions: Record<string, (b: HTMLElement) => void> = {
     if (advice(village) || BUILDINGS[b].max === village[b]) { drawer = null; shownGoal = ''; setTimeout(() => { if (screen === 'home' && !drawer) { moveOn(); } }, 1100); }
     drawHome();
   },
-  call: () => {
-    const got = call(village, new Rng((village.seed + village.gearId * 77 + village.embers * 13 + village.calls * 5003 + village.season * 331 + village.gone * 17) | 0));
+  call: async (b) => {
+    let got: Called | null;
+    if (net.on) {
+      (b as HTMLButtonElement).disabled = true;
+      sound('call');
+      try { const r = await server.call(); village = r.village; last = Date.now(); got = r.got; }
+      catch (e) { tellNews('', problem(e), 4000); drawHome(); return; }
+    } else {
+      got = call(village, new Rng((village.seed + village.gearId * 77 + village.embers * 13 + village.calls * 5003 + village.season * 331 + village.gone * 17) | 0));
+      if (got) sound('call');
+    }
     if (!got) { sound('nope'); return; }
-    sound('call');
     sound(got.kind === 'villager' ? 'villager' : 'gear', { after: 1 });
-    if (got.kind === 'villager') { chosen = got.race; if (village.party.length < 3) village.party.push(got.race); shownCall = `${raceOf(got.race).name}, ${raceOf(got.race).job}, has come to live here.`; }
+    if (got.kind === 'villager') { chosen = got.race; if (village.party.length < 3) doAct({ a: 'party', race: got.race }); shownCall = `${raceOf(got.race).name}, ${raceOf(got.race).job}, has come to live here.`; }
     else shownCall = `${got.gear.name}, level ${got.gear.level}, for the stash.`;
     town.open(village, chosen);
     if (got.kind === 'villager') { town.celebrate('lantern'); town.visit('lantern'); }
     moveOn(false); drawHome();
   },
-  enter, raid: openRaid,
+  enter: () => void enter(), raid: openRaid,
   close: () => sheet.close(),
   restart: () => open('<h2>Start a new village?</h2><p>This village, its people and all their gear will be gone for good.</p><div class="row"><button type="button" class="solid danger" data-do="erase">Erase and start over</button><button type="button" class="plain" data-do="close">Keep my village</button></div>'),
-  erase: () => { wipe(); sheet.close(); run = null; drawer = null; chosen = 'skeleton'; draftOutfit = 'village'; cast.show(chosen, draftOutfit, 1); go('cast'); },
+  erase: () => { wipe(); fresh = true; sheet.close(); setTrip(null); drawer = null; chosen = 'skeleton'; draftOutfit = 'village'; cast.show(chosen, draftOutfit, 1); go('cast'); },
   mark: () => { marking = !marking; drawMaze(); },
   wait: () => void walk('wait'),
-  deeper: () => { if (busy || run!.floor.level >= LAST_FLOOR) return; nextFloor(run!, village.kitchen * 0.12); tell(village.kitchen ? 'Lunch helps. Better gear down here, and worse company.' : 'Better gear down here, and worse company.'); maze.open(run!, village); save(); go('maze'); },
-  home: () => { if (!busy) finishTrip(); },
+  deeper: () => { if (busy || !down(trip!, village)) return; tell(village.kitchen ? 'Lunch helps. Better gear down here, and worse company.' : 'Better gear down here, and worse company.'); maze.open(run!, village); save(); go('maze'); },
+  home: () => { if (!busy && climb(trip!)) void finishTrip(); },
   skill: (b) => arena.skill(Number(b.dataset.unit)),
   auto: () => { arena.auto = !arena.auto; drawFight(); },
   fast: () => { arena.fast = !arena.fast; drawFight(); },
@@ -641,7 +749,7 @@ let press: { x: number; y: number; timer: number } | null = null;
 const chalk = (x: number, y: number): void => {
   const cell = maze.cellAt(x, y);
   if (cell === null || !run || busy) return;
-  toggleMark(run, cell);
+  markCell(trip!, cell);
   maze.refresh();
   save();
 };
@@ -694,19 +802,35 @@ try {
     if (typeof spot === 'string') { visit(spot); return; }
     chosen = spot.race; drawer = 'troop'; slotOpen = null; town.folk.star = chosen; town.folk.play(chosen, 'cheer', 0.9); drawHome();
   };
-  const s = load();
-  if (s) {
-    village = s.village;
-    run = s.run;
-    last = s.at || Date.now();
+  const me = await server.connect().catch(() => null);
+  const s = me ? null : load();
+  const kept = me ? readTrip() : s?.trip ?? null, there = me ? me.village : s?.village ?? null;
+  if (me && s === null && kept === null) keepTrip(null);
+  if (there) {
+    village = there;
+    last = me ? Date.now() : s!.at || Date.now();
     chosen = village.captain;
-    if (run && !run.over) { pass(); tell('Back where you left off.'); maze.open(run, village); go('maze'); } else { run = null; home(); }
+    // A trip that ended while the server was out of reach is sent now.
+    const late = me && server.unsent();
+    if (late && me.trip?.seed === late.seed) { try { village = (await server.tripEnd(late.seed, late.moves)).village; } catch { /* tried again next time */ } me.trip = null; }
+    else if (late) server.forgetUnsent();
+    // A trip in progress is played again from its moves, right to where it was left.
+    const seed = me ? me.trip?.seed : kept?.seed;
+    const again = seed === undefined ? null : replayTrip(village, seed, kept?.seed === seed ? kept.moves : [], false);
+    if (again && typeof again !== 'string') {
+      setTrip(again);
+      pass(); tell('Back where you left off.'); maze.open(run!, village); go('maze');
+      if (trip!.fight) openFight({ t: 'fight', ids: trip!.fight.ids, kinds: trip!.fight.f.waves[0]!, ambush: false });
+    } else {
+      if (!me && s?.run) turnBack(village);
+      home();
+    }
   } else {
     cast.show(chosen, draftOutfit, 1);
     go('cast');
   }
   if (import.meta.env.DEV) {
-    Object.assign(window, { game: { get village() { return village; }, get run() { return run; }, get fight() { return fight; }, arena, town, home } });
+    Object.assign(window, { game: { get village() { return village; }, get run() { return run; }, get trip() { return trip; }, net, get fight() { return fight; }, arena, town, home } });
     // Tools for whoever is making the buildings:  ?arrange  moves things about,  ?look=farm  shows one building at every level.
     const asked = new URLSearchParams(location.search);
     if (asked.has('arrange') || asked.has('look')) { (await import('./town/workshop')).openWorkshop(town, asked); stage.show(town); }

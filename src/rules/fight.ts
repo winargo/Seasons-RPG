@@ -53,7 +53,14 @@ export interface Fight {
   over: boolean;
   won: boolean;
   raid: boolean;
+  /** Steps of FIGHT_STEP seconds so far, and every skill used, as [step, unit id]. Enough to replay the fight. */
+  ticks: number;
+  log: [number, number][];
 }
+/** Fights always move in steps of this many seconds, so the server can replay one exactly. */
+export const FIGHT_STEP = 1 / 30;
+/** The longest fight the server will replay: 20 minutes. */
+export const MAX_TICKS = 20 * 60 * 30;
 
 export const HERO: Record<RaceId, { hp: number; atk: number; range: number; cooldown: number; speed: number; skill: string; does: string }> = {
   human: { hp: 135, atk: 11, range: 92, cooldown: 1.25, speed: 190, skill: 'Lamp wall', does: 'Everyone takes half damage for 4 seconds' },
@@ -79,7 +86,7 @@ export interface Fighter { race: RaceId; worn: Worn; health: number }
 export interface Setup { heroes: Fighter[]; forge: number; waves: FoeKind[][]; threat: number; seed: number; ambush?: boolean; wall?: number }
 
 export function startFight(o: Setup): Fight {
-  const f: Fight = { units: [], waves: o.waves, wave: 0, threat: o.threat, nextId: 1, pending: [], time: 0, rng: new Rng(o.seed), over: false, won: false, raid: o.wall !== undefined };
+  const f: Fight = { units: [], waves: o.waves, wave: 0, threat: o.threat, nextId: 1, pending: [], time: 0, rng: new Rng(o.seed), over: false, won: false, raid: o.wall !== undefined, ticks: 0, log: [] };
   // Bruisers stand in front, shooters behind.
   const order = [...o.heroes].sort((a, b) => HERO[a.race].range - HERO[b.race].range || HERO[b.race].hp - HERO[a.race].hp);
   order.forEach((h, i) => {
@@ -110,6 +117,7 @@ export function useSkill(f: Fight, id: number): FightEvent[] {
   const u = f.units.find((x) => x.id === id);
   if (!u || !u.race || u.down || u.charge < 1 || f.over) return [];
   u.charge = 0;
+  f.log.push([f.ticks, id]);
   const out: FightEvent[] = [{ t: 'skill', id, race: u.race }];
   const foes = live(f, 'foe'), friends = live(f, 'hero');
   const big = [...foes].sort((a, b) => b.hp - a.hp)[0];
@@ -124,6 +132,7 @@ export function useSkill(f: Fight, id: number): FightEvent[] {
 
 export function tick(f: Fight, dt: number): FightEvent[] {
   if (f.over) return [];
+  f.ticks++;
   const out: FightEvent[] = [];
   f.time += dt;
 
@@ -195,3 +204,18 @@ function harm(u: Unit, by: Unit, amount: number, stun: number, out: FightEvent[]
 
 export const healthAfter = (f: Fight): Partial<Record<RaceId, number>> =>
   Object.fromEntries(f.units.filter((u) => u.race).map((u) => [u.race!, u.down ? 0 : u.hp / u.max]));
+
+/**
+ * Play a fight again from its start, using the skills at the same steps. Returns true when it ends after
+ * exactly `ticks` steps with every skill used, which is what an honest player's fight does.
+ */
+export function replayFight(f: Fight, log: [number, number][], ticks: number): boolean {
+  if (!Array.isArray(log) || !Number.isInteger(ticks) || ticks < 1 || ticks > MAX_TICKS) return false;
+  let i = 0;
+  while (!f.over && f.ticks < ticks) {
+    while (i < log.length && log[i]![0] === f.ticks) if (!useSkill(f, Number(log[i++]![1])).length) return false;
+    if (i < log.length && log[i]![0] < f.ticks) return false;
+    tick(f, FIGHT_STEP);
+  }
+  return f.over && f.ticks === ticks && i === log.length;
+}
