@@ -1,0 +1,7 @@
+node_modules
+dist
+dist-one
+dist-server
+.data
+.git
+season-boards

@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Seasons RPG prototype</title>
+<meta name="claude:search" content="A playable browser puzzle adventure set in a countryside valley. You step across a small grid while the season changes every four moves: bridges grow in spring, rivers dry in summer, wind carries you in autumn and ice slides you in winter. 20 boards on a map, three animal helpers, stars, undo, keyboard and touch. Bright flat-colour cartoon look; a turn-based puzzle game.">
+<meta name="theme-color" content="#c9e68f">
+</head>
+<body>
+<div id="land" aria-hidden="true"></div>
+
+<main id="play" hidden>
+  <div id="stage" role="img" aria-label="The board"></div>
+  <header class="head">
+    <button id="to-map" class="plain" type="button">Map</button>
+    <h1 id="board-name"></h1>
+    <p id="count"></p>
+  </header>
+  <section class="year" aria-label="The year">
+    <div id="track"></div>
+    <p id="when" aria-live="polite"></p>
+  </section>
+  <p id="tip"></p>
+  <section class="hands">
+    <div id="helpers" aria-label="Helpers"></div>
+    <div class="tools">
+      <button id="undo" type="button">Undo</button>
+      <button id="wait" type="button">Wait</button>
+      <button id="again" type="button">Restart</button>
+    </div>
+  </section>
+  <section id="won" hidden aria-live="polite"></section>
+</main>
+
+<main id="map" hidden></main>
+
+<dialog id="rules" aria-labelledby="rules-title"></dialog>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
