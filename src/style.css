@@ -244,3 +244,14 @@ kbd { font: 700 14px/1 'Figtree Variable', sans-serif; border: 2px solid var(--i
 /* The building tools, only in development. */
 #bench { position: fixed; left: 16px; top: 16px; width: 330px; background: var(--paper); border: 4px solid var(--ink); border-radius: 18px; padding: 14px 16px 16px; display: grid; gap: 10px; z-index: 6; font-size: 15px; }
 #bench div { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } #bench button { padding: 5px 11px; min-height: 36px; font-size: 14px; } #bench [aria-pressed=true] { background: var(--ink); color: #fff; } #bench h2 { font-size: 21px; } code { font-size: 14px; }
+
+/* Help and settings */
+.bar:has(.menu) { position: relative; padding-right: 54px; }
+.bar .menu { position: absolute; right: 0; top: 0; width: 46px; height: 46px; min-height: 0; padding: 0; border-radius: 13px; display: grid; place-items: center; pointer-events: auto; }
+.bar .menu svg { width: 24px; height: 24px; }
+.settings { justify-self: stretch; display: grid; gap: 12px; padding-bottom: 18px; margin-bottom: 18px; border-bottom: 3px dashed #d9ccb0; }
+.settings label { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 12px; font-weight: 700; min-height: 40px; }
+.settings .tick { grid-template-columns: 28px 1fr; font-weight: 600; }
+.settings input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--ink); }
+.settings input[type=range] { width: 100%; height: 30px; accent-color: var(--barn); }
+.settings select { font: inherit; font-weight: 600; padding: 8px 10px; border-radius: 10px; border: 3px solid var(--ink); background: #fff; min-height: 44px; }

@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run --dir tests",
-    "balance": "vite-node tools/balance.ts"
+    "balance": "vite-node tools/balance.ts",
+    "build:one": "tsc --noEmit && vite build --mode one"
   },
   "dependencies": {
     "pixi.js": "^8.23.0",

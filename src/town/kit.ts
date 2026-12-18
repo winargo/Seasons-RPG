@@ -17,6 +17,9 @@ export const SOLID = new MeshLambertMaterial({ vertexColors: true });
 export const GLOW = new MeshBasicMaterial({ vertexColors: true });
 /** The dark line around every shape, so buildings match the drawn characters. Set LINE to 0 for none. */
 export const LINE = 0.0021;
+let lines = true;
+/** Turn the outlines off on slow devices: they double the shapes to draw. */
+export function outlines(on: boolean): void { lines = on; }
 export const EDGE = new ShaderMaterial({
   side: BackSide,
   uniforms: { wide: { value: LINE }, ink: { value: new Color('#2b1d38') } },
@@ -163,7 +166,7 @@ export class Kit {
       mesh.castShadow = material === SOLID;
       mesh.receiveShadow = material === SOLID;
       out.add(mesh);
-      if (line && LINE && material === SOLID) {
+      if (line && lines && LINE && material === SOLID) {
         // Each block keeps its own closed outline, so corners never tear open.
         const hull = mergeGeometries(list.map((g) => {
           const bare = g.clone();

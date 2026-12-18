@@ -12,6 +12,8 @@ import {
   pack, packFor, perMinute, price, raidDue, raidSetup, raidsOpen, raidWaves, roomFor, seasonOf, TRIPS_PER_SEASON, turnBack, wear, wearBest, type Building, type Maker, type OutfitId, type Stores, type Village,
 } from './rules/village';
 import { load, store, wipe } from './save';
+import { choose, chosen as picked, type Quality } from './quality';
+import { listen as hearing, mixOf, music, setMix, sound } from './sound';
 import { layout as ground } from './town/layout';
 import { Town } from './town/town';
 import { portrait } from './ui/portraits';
@@ -71,12 +73,19 @@ function go(to: Screen): void {
   document.body.dataset.drawer = '';
   render();
   stage.show({ cast, home: town, maze, fight: arena }[to]);
+  tune();
+}
+/** The music follows the screen, and turns tense while the Doorman is awake. */
+function tune(): void {
+  if (screen === 'fight') music('fight');
+  else if (screen === 'maze') music(run?.hunters.some((h) => h.kind === 'doorman' && h.awake) ? 'chase' : 'maze');
+  else music('village', { season: village ? seasonOf(village) : 'spring', night: screen === 'home' && town?.night() });
 }
 function render(): void { ({ cast: drawCast, home: drawHome, maze: drawMaze, fight: drawFight })[screen](); }
 
 function drawCast(): void {
   const r = raceOf(chosen);
-  top.innerHTML = `<h1>Seasons</h1><p>Choose who you will be</p>`;
+  top.innerHTML = `<div class="bar"><h1>Seasons</h1><button type="button" class="menu" data-do="help" aria-label="Help and settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></button></div><p>Choose who you will be</p>`;
   panel.innerHTML = `
     <div class="who"><h2>${r.name}, ${r.job}</h2><p>${r.role} <b>${HERO[chosen].skill}:</b> ${lower(HERO[chosen].does)}.</p></div>
     <div class="faces" role="group" aria-label="Choose a character">${RACES.map((x) => `<button type="button" data-do="pick" data-race="${x.id}" aria-pressed="${x.id === chosen}">${face(x.id, x.id === chosen ? draftOutfit : 'village')}<span>${x.label}</span></button>`).join('')}</div>
@@ -104,7 +113,7 @@ function drawHome(): void {
   const s = seasonOf(village), left = TRIPS_PER_SEASON - village.trips, due = raidDue(village), room = roomFor(village);
   const year = Math.floor(village.season / 4) + 1;
   fill(top, `
-    <div class="bar"><h1>${cap(s)}, year ${year}</h1><div class="stores">${chip('food', village.food)}${chip('timber', village.timber)}${chip('iron', village.iron)}${chip('embers', village.embers)}</div></div>
+    <div class="bar"><h1>${cap(s)}, year ${year}</h1><div class="stores">${chip('food', village.food)}${chip('timber', village.timber)}${chip('iron', village.iron)}${chip('embers', village.embers)}</div><button type="button" class="menu" data-do="help" aria-label="Help and settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></button></div>
     ${raidsOpen(village) ? `<p class="trips"><i aria-hidden="true">${tripDots()}</i>${due ? 'Raiders are at the wall' : `Raid after ${plural(left, 'more trip')}`}</p>` : ''}`);
   for (const [kind, box] of [['food', '.food'], ['timber', '.timber']] as const) top.querySelector(`.stores ${box}`)?.classList.toggle('full', village[kind] >= room);
   document.body.dataset.drawer = drawer ?? '';
@@ -232,6 +241,7 @@ let shownGoal = '';
 function moveOn(look = true): void {
   const hall = village.hall, done = advance(village);
   if (done.length) {
+    sound('done', { after: 0.25 });
     const gift: Partial<Stores> = {};
     for (const d of done) for (const [k, n] of Object.entries(d.gift ?? {}) as [keyof Stores, number][]) gift[k] = (gift[k] ?? 0) + n;
     const thanks = Object.entries(gift).map(([k, n]) => chip(k as keyof Stores, `+${n}`)).join('');
@@ -323,6 +333,9 @@ async function walk(dir: Dir | 'wait'): Promise<void> {
   if (!events.some((e) => e.t === 'move' && e.travel === 'wait') || events.length > 1) tell('');
   narrate(events);
   if (!line) tell(coach());
+  const moved = events.find((e) => e.t === 'move');
+  if (moved?.t === 'move' && moved.travel !== 'wait') sound(moved.travel === 'walk' ? 'step' : moved.travel, { pitch: 0.85 + Math.random() * 0.3 });
+  tune();
   await maze.play(events);
   if (run !== here) return;
   drawMaze();
@@ -339,6 +352,12 @@ function setBusy(on: boolean): void { busy = on; hole.setAttribute('aria-busy', 
 
 function narrate(events: RunEvent[]): void {
   for (const e of events) {
+    if (e.t === 'chest') sound('chest');
+    if (e.t === 'trap') sound(e.kind === 'spikes' ? 'spikes' : e.kind === 'bell' ? 'bell' : e.kind === 'pit' ? 'pit' : 'seal');
+    if (e.t === 'wake' && !events.some((x) => x.t === 'trap')) sound('wake');
+    if (e.t === 'stairs') sound('stairs');
+    if (e.t === 'season') sound('season');
+    if (e.t === 'swept') sound('slide');
     if (e.t === 'chest') tell(`${e.gear.name}, level ${e.gear.level}. Also ${e.timber} timber, ${e.iron} iron and ${plural(e.embers, 'ember')}.`, 'good');
     if (e.t === 'trap' && e.kind === 'spikes') tell('Spikes. Everyone is hurt.', 'bad');
     if (e.t === 'trap' && e.kind === 'bell') tell('A bell rings. Every sleeper on this floor is awake and coming.', 'bad');
@@ -372,6 +391,7 @@ function openFight(e: Extract<RunEvent, { t: 'fight' }>): void {
 }
 
 function openRaid(): void {
+  sound('horn');
   fight = startFight(raidSetup(village));
   arena.onEnd = (won) => {
     fight = null;
@@ -431,6 +451,7 @@ function finishTrip(): void {
   const floor = r.floor.level, bag: Bag = bringHome(village, r);
   run = null;
   home();
+  sound('home');
   open(`<h2>Home from floor ${floor}</h2>${bag.gear.length ? `<ul class="loot">${bag.gear.map((g) => `<li class="tier${g.tier}">${g.name} <b>Lv ${g.level}</b></li>`).join('')}</ul>` : '<p>No gear this time.</p>'}
     <div class="stores">${chip('timber', `+${bag.timber}`)}${chip('iron', `+${bag.iron}`)}${chip('embers', `+${bag.embers}`)}</div>
     <div class="row">${bag.gear.length ? '<button type="button" class="solid" data-do="bestclose">Give out the best gear</button>' : ''}<button type="button" class="${bag.gear.length ? 'plain' : 'solid'}" data-do="close">To the village</button></div>`);
@@ -457,8 +478,35 @@ function home(): void {
 /* ---------- dialogs ---------- */
 
 function open(html: string): void { sheet.innerHTML = `<div>${html}</div>`; if (!sheet.open) sheet.showModal(); }
+function settings(): string {
+  const m = mixOf();
+  return `<div class="settings"><h2>Settings</h2>
+    <label><span>Music</span><input type="range" min="0" max="100" step="5" value="${Math.round(m.music * 100)}" data-set="music"></label>
+    <label><span>Sounds</span><input type="range" min="0" max="100" step="5" value="${Math.round(m.sounds * 100)}" data-set="sounds"></label>
+    <label class="tick"><input type="checkbox" data-set="muted" ${m.muted ? 'checked' : ''}><span>Mute everything (press <kbd>M</kbd>)</span></label>
+    ${SETTINGS_MORE()}</div>`;
+}
+/** The browser offers installing only once it trusts the site; keep the offer for the Install button. */
+let install: (Event & { prompt?: () => Promise<void> }) | null = null;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); install = e; });
+const standalone = (): boolean => matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+const SETTINGS_MORE = (): string => `
+    <label><span>Picture</span><select data-set="quality">${([['auto', 'Automatic'], ['high', 'Sharp'], ['low', 'Fast, for older phones']] as [Quality, string][]).map(([v, t]) => `<option value="${v}" ${picked() === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    ${standalone() || import.meta.env.MODE === 'one' ? '' : install ? '<button type="button" class="solid small" data-do="install">Install the game</button>'
+      : /iPhone|iPad/.test(navigator.userAgent) ? '<p class="note">To install: tap Share, then Add to Home Screen.</p>' : ''}`;
+document.addEventListener('input', (e) => {
+  const el = e.target as HTMLInputElement, key = el.dataset.set;
+  if (key === 'music' || key === 'sounds') { setMix({ [key]: Number(el.value) / 100 }); if (key === 'sounds') sound('tap'); }
+  if (key === 'muted') setMix({ muted: el.checked });
+});
+document.addEventListener('change', (e) => {
+  const el = e.target as HTMLSelectElement;
+  // The village is built for one picture quality, so the page starts again, right where you were.
+  if (el.dataset.set === 'quality') { choose(el.value as Quality); save(); location.reload(); }
+});
+
 function showHelp(): void {
-  open(`<h2>How to play</h2>
+  open(`${settings()}<h2>How to play</h2>
     <p><b>Build the village.</b> The farm grows food and the sawmill cuts timber, even while you are away. Raise the town hall to open new buildings.</p>
     <p><b>Find gear, get it home.</b> Each trip needs food and torches. A hero's level is the gear they wear, and gear only comes from the labyrinth. Leave by the stairs or the ladder you came in on. If your party falls, the bag is lost.</p>
     <p><b>Read the numbers.</b> A number counts the dangers touching that tile, corners too. Dangers only hide under raised stone slabs. Every floor can be solved without guessing. Mark a slab so nobody steps on it.</p>
@@ -493,10 +541,11 @@ const actions: Record<string, (b: HTMLElement) => void> = {
     town.arrive();
   },
   look: (b) => { chosen = b.dataset.race as RaceId; slotOpen = null; town.folk.star = chosen; town.folk.play(chosen, 'cheer', 0.9); drawHome(); },
-  drawer: (b) => { drawer = b.dataset.drawer as Drawer; shownCall = ''; drawHome(); },
+  drawer: (b) => { drawer = b.dataset.drawer as Drawer; shownCall = ''; sound('open'); drawHome(); },
   pack: () => { drawer = 'pack'; town.visit('gate'); drawHome(); },
   shut: () => { drawer = null; slotOpen = null; moveOn(); drawHome(); },
   help: showHelp,
+  install: () => { void install?.prompt?.(); install = null; sheet.close(); },
   visit: (b) => visit(b.dataset.building as Building),
   show: () => {
     const g = advice(village)?.goal;
@@ -509,7 +558,7 @@ const actions: Record<string, (b: HTMLElement) => void> = {
     const from = b.dataset.from as Maker, kind = MAKES[from].makes, at = town.tagAt(from);
     pass();
     const n = collect(village, from);
-    if (n) fly(kind, at, n);
+    if (n) { fly(kind, at, n); sound('collect', { pitch: kind === 'food' ? 1 : 0.8 }); }
     else tellNews('', `There is no more room for ${kind}. ${village.store ? 'Raise the storehouse' : 'A storehouse'} makes space.`, 3000);
     moveOn(); drawHome();
   },
@@ -526,7 +575,8 @@ const actions: Record<string, (b: HTMLElement) => void> = {
   build: (el) => {
     const b = el.dataset.building as Building;
     pass();
-    if (!build(village, b)) return;
+    if (!build(village, b)) { sound('nope'); return; }
+    sound(b === 'hall' ? 'level' : 'build');
     town.open(village, chosen);
     town.celebrate(b);
     if (b === 'hall') tellNews(`Town hall level ${village.hall}`, `Now you can build ${opened(village.hall)}.${village.hall === BUILDINGS.wall.opens ? ' Raiders have noticed the village.' : ''}`, 4600);
@@ -537,7 +587,9 @@ const actions: Record<string, (b: HTMLElement) => void> = {
   },
   call: () => {
     const got = call(village, new Rng((village.seed + village.gearId * 77 + village.embers * 13 + village.calls * 5003 + village.season * 331 + village.gone * 17) | 0));
-    if (!got) return;
+    if (!got) { sound('nope'); return; }
+    sound('call');
+    sound(got.kind === 'villager' ? 'villager' : 'gear', { after: 1 });
     if (got.kind === 'villager') { chosen = got.race; if (village.party.length < 3) village.party.push(got.race); shownCall = `${raceOf(got.race).name}, ${raceOf(got.race).job}, has come to live here.`; }
     else shownCall = `${got.gear.name}, level ${got.gear.level}, for the stash.`;
     town.open(village, chosen);
@@ -557,6 +609,7 @@ const actions: Record<string, (b: HTMLElement) => void> = {
   fast: () => { arena.fast = !arena.fast; drawFight(); },
 };
 function visit(b: Building): void {
+  if (drawer !== b) sound('open');
   drawer = b;
   town.visit(b);
   town.folk.send(chosen, ground.buildings[b].x, ground.buildings[b].z);
@@ -564,7 +617,7 @@ function visit(b: Building): void {
 }
 document.addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>('[data-do]');
-  if (b && !(b as HTMLButtonElement).disabled) actions[b.dataset.do!]?.(b);
+  if (b && !(b as HTMLButtonElement).disabled) { sound('tap'); actions[b.dataset.do!]?.(b); }
   else if (e.target === sheet) sheet.close();
 });
 
@@ -572,6 +625,7 @@ document.addEventListener('click', (e) => {
 
 const KEYS: Record<string, Dir> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', w: 'up', s: 'down', a: 'left', d: 'right' };
 addEventListener('keydown', (e) => {
+  if ((e.key === 'm' || e.key === 'M') && !(e.target instanceof HTMLInputElement)) { setMix({ muted: !mixOf().muted }); const box = sheet.querySelector<HTMLInputElement>('[data-set=muted]'); if (box) box.checked = mixOf().muted; return; }
   if (e.key === 'Escape' && screen === 'home' && drawer && !sheet.open) { actions.shut!(panel); return; }
   if (sheet.open || e.ctrlKey || e.metaKey || e.altKey) return;
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
@@ -619,6 +673,9 @@ for (const t of ['pointerup', 'pointercancel', 'blur']) addEventListener(t, () =
 setInterval(() => { if (screen === 'home' && !document.hidden && !touching) drawHome(); }, 1000);
 setInterval(() => { if (screen === 'home' && !document.hidden) save(); }, 15000);
 
+hearing();
+// Offline play for the installed game. The single file and the development server go without.
+if (import.meta.env.PROD && import.meta.env.MODE !== 'one' && 'serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('./sw.js').catch(() => {});
 try {
   await stage.start();
   await Promise.allSettled([document.fonts.load('20px Caprasimo'), document.fonts.load('16px "Figtree Variable"')]);

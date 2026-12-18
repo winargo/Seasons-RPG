@@ -83,7 +83,7 @@ function fence(level: number, gate: { x: number; z: number }): Group | null {
   return k.finish();
 }
 
-export function land(season: SeasonId, layout: Layout, wall: number): Group {
+export function land(season: SeasonId, layout: Layout, wall: number, detail = 1): Group {
   const out = new Group(), p = ABOVE[season], rng = new Rng(77), hue = new Color(), paper = new Paper();
   paper.put(new CircleGeometry(90, 40).rotateX(-Math.PI / 2), p.ground);
   // Soft patches, so the grass is never one flat colour.
@@ -118,7 +118,7 @@ export function land(season: SeasonId, layout: Layout, wall: number): Group {
   const roads = layout.roads.flatMap((r) => curveOf(r).getSpacedPoints(24).map((q) => [q.x, q.z, r.width / 2 + 0.5] as const));
   const free = (x: number, z: number): boolean => roads.every(([a, b, w]) => Math.hypot(a - x, b - z) > w) && Object.values(layout.buildings).every((b) => Math.hypot(b.x - x, b.z - z) > 3.6);
   const spots: [number, number, number][] = [];
-  for (let i = 0; i < 520 && spots.length < 150; i++) { const x = (rng.next() - 0.5) * 48, z = (rng.next() - 0.5) * 42 + 3; if (free(x, z)) spots.push([x, z, 0.7 + rng.next() * 0.6]); }
+  for (let i = 0; i < 520 && spots.length < 150 * detail; i++) { const x = (rng.next() - 0.5) * 48, z = (rng.next() - 0.5) * 42 + 3; if (free(x, z)) spots.push([x, z, 0.7 + rng.next() * 0.6]); }
   const tuft = new Kit();
   for (const [x, r] of [[-0.14, 0.4], [0, 0], [0.14, -0.4]] as const) tuft.cone(p.ground2, 0.07, 0.36, x, 0, 0, { sides: 4, rz: r });
   out.add(scatter(tuft, spots.filter((_, i) => i % 3), rng, false));

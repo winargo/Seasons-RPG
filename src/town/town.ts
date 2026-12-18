@@ -9,7 +9,8 @@ import { ABOVE } from '../view/palette';
 import type { Scene } from '../view/stage';
 import { home, LOOKS, plot } from './buildings';
 import { Folk, SHEET } from './folk';
-import { scrap } from './kit';
+import { outlines, scrap } from './kit';
+import { level, type Level } from '../quality';
 import { drop, land } from './land';
 import { layout, type Place } from './layout';
 import { loadModels, modelOf } from './models';
@@ -58,7 +59,8 @@ export class Town implements Scene {
   private pointed: Building | null = null;
   private puffs: Puff[] = [];
   /** Sharpness. It drops by itself on a device that cannot keep up. */
-  private sharp = Math.min(devicePixelRatio || 1, 2);
+  private sharp = 1;
+  readonly q: Level;
   private slow = { frames: 0, time: 0 };
   private cloud: InstancedMesh;
   private nextSmoke = 0;
@@ -68,17 +70,20 @@ export class Town implements Scene {
   grab: ((e: PointerEvent, kind: 'down' | 'move' | 'up', ground: Vector3 | null) => boolean) | null = null;
 
   constructor(host: HTMLElement, private tagBox: HTMLElement) {
-    this.renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
-    this.renderer.shadowMap.enabled = true;
+    this.q = level();
+    outlines(this.q.lines);
+    this.sharp = Math.min(devicePixelRatio || 1, this.q.ratio);
+    this.renderer = new WebGLRenderer({ antialias: this.q.antialias, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(this.sharp);
+    this.renderer.shadowMap.enabled = this.q.shadow > 0;
     this.renderer.shadowMap.type = PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.domElement.className = 'town';
     host.append(this.renderer.domElement);
     this.sun.position.set(-15, 27, 13);
-    this.sun.castShadow = true;
+    this.sun.castShadow = this.q.shadow > 0;
     Object.assign(this.sun.shadow.camera, { left: -27, right: 27, top: 25, bottom: -25, near: 1, far: 80 });
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.mapSize.set(this.q.shadow || 512, this.q.shadow || 512);
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.05;
     this.world.add(this.sun, this.sky, this.homes);
@@ -106,7 +111,7 @@ export class Town implements Scene {
     const season = seasonOf(v);
     this.light(season);
     const key = `${season}${v.wall}`;
-    if (key !== this.groundKey) { if (this.ground) drop(this.ground); this.ground = land(season, layout, v.wall); this.world.add(this.ground); this.groundKey = key; this.shade(); }
+    if (key !== this.groundKey) { if (this.ground) drop(this.ground); this.ground = land(season, layout, v.wall, this.q.detail); this.world.add(this.ground); this.groundKey = key; this.shade(); }
     for (const b of BUILDING_IDS) this.raise(b, season);
     const who = `${season}${v.owned.join()}`;
     if (who !== this.homesKey) {
@@ -237,6 +242,8 @@ export class Town implements Scene {
     el.addEventListener('pointercancel', up);
     el.addEventListener('wheel', (e) => { e.preventDefault(); this.zoomBy(Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.0022)); }, { passive: false });
   }
+  /** True between dusk and dawn. */
+  night(): boolean { return false; }
   zoomBy(k: number): void { this.zoomGoal = Math.max(0.42, Math.min(1.6, this.zoomGoal * k)); }
   /** First sight of the village: from high up, gliding down. */
   arrive(): void { this.zoom = 1.7; this.zoomGoal = 1; }

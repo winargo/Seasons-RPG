@@ -17,7 +17,16 @@ npm run dev       # then open http://localhost:5173
 | --- | --- |
 | `npm test` | Checks the rules: fair floors, fights, food, unlocks, and that the guided start can always be finished |
 | `npm run balance` | Plays 60 villages for a year and prints how hard the game is |
-| `npm run build` | Checks types, then writes the whole game into one file, `dist/index.html`. Double-click it to play, or upload it to any web host |
+| `npm run build` | Builds the website into `dist/`. Players can install it on their home screen and play offline |
+| `npm run build:one` | Builds the whole game as one file, `dist-one/index.html`. Double-click it to play, or send it to someone |
+
+## Put it online for testers
+
+The website build goes on GitHub Pages by itself each time `main` changes (`.github/workflows/pages.yml`). Turn it on once in the repository's **Settings > Pages > Source: GitHub Actions**. On a private repository, GitHub Pages needs a paid plan. The link is then `https://winargo.github.io/Seasons-RPG/`.
+
+On a phone, players open the link and choose **Install** (Android) or **Share > Add to Home Screen** (iPhone). After that it opens like an app and works without internet.
+
+The menu button in the top corner has music and sound volume, mute (or press `M`), and picture quality. **Automatic** draws less on phones. **Fast** turns off shadows and outlines and runs at 30 frames a second, for older phones.
 
 ## How the game opens up
 

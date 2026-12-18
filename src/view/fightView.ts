@@ -1,3 +1,4 @@
+import { sound } from '../sound';
 import { Container, Graphics, Text } from 'pixi.js';
 import type { SeasonId } from '../rules/basics';
 import { tick, useSkill, type Fight, type FightEvent, type Unit } from '../rules/fight';
@@ -189,6 +190,12 @@ export class FightView implements Scene {
 
   private show(events: FightEvent[]): void {
     for (const e of events) {
+      const foe = 'id' in e && !!this.fight?.units.find((u) => u.id === e.id)?.foe;
+      if (e.t === 'hit') sound(e.blocked ? 'block' : 'hit', { pitch: foe ? 1 : 0.8 + Math.random() * 0.1 });
+      else if (e.t === 'shot') sound('shot', { pitch: 0.9 + Math.random() * 0.3 });
+      else if (e.t === 'heal' || e.t === 'skill' || e.t === 'down' || e.t === 'rise') sound(e.t);
+      else if (e.t === 'wave' && e.n > 1) sound('horn');
+      else if (e.t === 'end') sound(e.won ? 'win' : 'lose');
       const a = 'id' in e ? this.actors.get(e.id) : undefined;
       if (e.t === 'attack') a?.play('attack');
       else if (e.t === 'skill') {

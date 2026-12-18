@@ -1,5 +1,6 @@
 import 'pixi.js/unsafe-eval'; // works on sites that block eval, such as game portals
 import { Application, Container, UPDATE_PRIORITY } from 'pixi.js';
+import { level } from '../quality';
 
 export interface Scene {
   box: Container;
@@ -18,8 +19,9 @@ export class Stage {
   constructor(private host: HTMLElement, private hole: HTMLElement) {}
 
   async start(): Promise<void> {
-    await this.app.init({ width: innerWidth, height: innerHeight, antialias: true, autoDensity: true, resolution: Math.min(devicePixelRatio || 1, 2), preference: 'webgl', backgroundAlpha: 0 });
+    await this.app.init({ width: innerWidth, height: innerHeight, antialias: true, autoDensity: true, resolution: Math.min(devicePixelRatio || 1, level().ratio), preference: 'webgl', backgroundAlpha: 0 });
     this.host.append(this.app.canvas);
+    if (level().fps) this.app.ticker.maxFPS = level().fps;
     const step = (ms: number): number => Math.min(0.05, ms / 1000);
     this.app.ticker.add((t) => this.scene?.update(step(t.deltaMS)));
     this.app.ticker.add((t) => this.scene?.after?.(step(t.deltaMS)), undefined, UPDATE_PRIORITY.UTILITY);
@@ -41,7 +43,7 @@ export class Stage {
 
   fit(): void {
     const s = this.scene?.sheet, r = this.app.renderer;
-    if (s) r.resize(s.w, s.h, 1); else r.resize(innerWidth, innerHeight, Math.min(devicePixelRatio || 1, 2));
+    if (s) r.resize(s.w, s.h, 1); else r.resize(innerWidth, innerHeight, Math.min(devicePixelRatio || 1, level().ratio));
     this.scene?.layout(innerWidth, innerHeight, this.hole.getBoundingClientRect());
   }
 }
