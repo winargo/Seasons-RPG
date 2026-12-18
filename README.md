@@ -132,3 +132,7 @@ The files in `src/rules` have no drawing or browser code, so the server runs the
 - **Harder or easier raids:** `raidThreat` in `village.ts`, then `npm run balance`.
 - **Harder or easier floors:** `floorThreat` in `run.ts` and `DANGERS` in `floor.ts`.
 - **A new race:** add an entry to `RACES` in `looks.ts`, `HERO` in `fight.ts` and `home` in `town/buildings.ts`, then draw its head in `buildHead` in `puppet.ts`.
+
+## Licence
+
+All rights reserved. The code is public so people can read it and play the game, but it may not be copied, changed or reused without permission. See [LICENSE](LICENSE).
